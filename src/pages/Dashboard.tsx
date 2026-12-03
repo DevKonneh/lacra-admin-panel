@@ -161,6 +161,15 @@ const Dashboard: React.FC = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
 
+    // The Verified Farmer List route (/farmers/verified) is restricted to
+    // ADMIN / SUPER_ADMIN / INSPECTOR (see AdminOrInspectorRoute in App.tsx).
+    // The dashboard itself is NOT role-gated, so a BUYER or EXPORTER would
+    // otherwise be shown a "View Verified List" link that bounces them back
+    // to '/'. Only offer the drill-down to roles that can actually open it.
+    const canViewVerifiedList = user?.role === UserRole.ADMIN
+        || user?.role === UserRole.SUPER_ADMIN
+        || user?.role === UserRole.INSPECTOR;
+
     const [hiddenSections, setHiddenSections] = useState<Set<string>>(() => readHiddenSections());
     const isSectionVisible = (key: string) => !hiddenSections.has(key);
     const toggleSection = (key: string) => {
@@ -525,13 +534,14 @@ const Dashboard: React.FC = () => {
                     <StatCard
                         icon={<ShieldCheck className="h-5 w-5" />}
                         tone="green"
-                        title="Verified Farmers"
-                        tooltip={`Farmers whose identityStatus = 'Verified'. ${stats.verifiedFarmerRate}% of registered farmers. Kept separate from geometry/compliance rates.`}
+                        title="Farmers with Qualifying Farm Records"
+                        titleWrap
+                        tooltip={`Farmers with at least one farm record that meets the data and boundary requirements (valid boundary, known commodity, mapped area of at least 0.05 ha, declared area, no overlap and no boundary review flag), counted once per farmer. ${stats.verifiedFarmerRate}% of registered farmers. This is NOT an identity check — see the Identity Verification queue for that.`}
                         value={stats.verifiedFarmers}
                         suffix={` (${stats.verifiedFarmerRate}%)`}
                         ratePercent={stats.verifiedFarmerRate}
-                        onClick={() => drillDown('/farmers', { verificationStatus: 'Verified' })}
-                        linkText="View Verified"
+                        onClick={canViewVerifiedList ? () => navigate('/farmers/verified') : undefined}
+                        linkText={canViewVerifiedList ? 'View Verified List' : undefined}
                     />
                     <StatCard
                         icon={<MapPinned className="h-5 w-5" />}
@@ -1004,13 +1014,18 @@ const TONE_STYLES: Record<StatTone, { chipBg: string; chipText: string; bar: str
 // a glance, while every other card in the row stays visually calmer. This
 // is intentionally used sparingly — only one headline card per section —
 // so it differentiates rather than just making everything louder.
-const StatCard = ({ icon, title, tooltip, value, link, linkText, tone = 'green', onClick, suffix = "", ratePercent, headline = false }: {
+const StatCard = ({ icon, title, tooltip, value, link, linkText, tone = 'green', onClick, suffix = "", ratePercent, headline = false, titleWrap = false }: {
     icon: React.ReactNode; title: string; tooltip?: string; value: React.ReactNode;
     link?: string; linkText?: string; tone?: StatTone; onClick?: () => void; suffix?: string;
     /** 0-100. When provided, renders a thin progress bar under the value. */
     ratePercent?: number;
     /** Marks this card as the lead/headline metric of its section. */
     headline?: boolean;
+    /** Allow a long title to wrap onto a second line instead of being
+     *  ellipsized on one line. Used by cards whose name is genuinely longer
+     *  than the card is wide (e.g. "Farmers with Qualifying Farm Records"),
+     *  where truncating would hide the actual meaning of the metric. */
+    titleWrap?: boolean;
 }) => {
     const t = TONE_STYLES[tone];
     return (
@@ -1019,8 +1034,8 @@ const StatCard = ({ icon, title, tooltip, value, link, linkText, tone = 'green',
             <div className={`p-5 ${headline ? 'pt-6' : ''}`}>
                 <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                        <dt className="text-[11px] font-semibold text-gray-500 truncate tracking-wide uppercase flex items-center">
-                            {title}
+                        <dt className="text-[11px] font-semibold text-gray-500 tracking-wide uppercase flex items-start">
+                            <span className={titleWrap ? 'whitespace-normal leading-snug' : 'truncate'}>{title}</span>
                             {tooltip && <InfoTip text={tooltip} />}
                         </dt>
                         <dd className={`${headline ? 'text-[32px]' : 'text-[26px]'} font-bold text-gray-900 mt-1.5 leading-none tracking-tight`}>
@@ -1041,10 +1056,15 @@ const StatCard = ({ icon, title, tooltip, value, link, linkText, tone = 'green',
                         <button onClick={onClick} className="font-semibold text-brand-green hover:text-brand-green-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-green rounded flex items-center gap-1">
                             {linkText} <ArrowUpRight className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
                         </button>
-                    ) : (
-                        <Link to={link || '#'} className="font-semibold text-brand-green hover:text-brand-green-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-green rounded flex items-center gap-1">
+                    ) : link ? (
+                        <Link to={link} className="font-semibold text-brand-green hover:text-brand-green-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-green rounded flex items-center gap-1">
                             {linkText} <ArrowUpRight className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100 transition-opacity" />
                         </Link>
+                    ) : (
+                        // No action available (e.g. the viewer's role can't open
+                        // the destination) — render nothing rather than a dead
+                        // link pointing at '#'.
+                        <span className="text-xs text-gray-400">{linkText || '\u00a0'}</span>
                     )}
                 </div>
             </div>

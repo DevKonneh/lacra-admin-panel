@@ -39,7 +39,20 @@ export interface DashboardStats {
 
     // Farmer indicators
     totalFarmers: number;
+    /**
+     * Farmers with AT LEAST ONE farm record that meets the data/boundary
+     * requirements, counted once per farmer — NOT identityStatus.
+     *
+     * The field name is retained for backward compatibility, but its
+     * meaning changed: it used to count `farmer.identityStatus = 'Verified'`
+     * (which is 0, since every farmer in CMIS is still 'Unverified'). It now
+     * counts qualifying records, using the same rules as the Verified
+     * Farmer List (/farmers/verified) — see QUALIFYING_FARM_SQL in the
+     * backend's ReportsController. Tools that still want the identity count
+     * should read identityStatus directly, not this field.
+     */
     verifiedFarmers: number;
+    /** verifiedFarmers as a percentage of totalFarmers. */
     verifiedFarmerRate: number;
     genderBreakdown: {
         Male: number;
