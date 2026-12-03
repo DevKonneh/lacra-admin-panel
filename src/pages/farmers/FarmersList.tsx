@@ -8,7 +8,7 @@ import { UserRole } from '../../types';
 import {
     Search, User, MapPin, ShieldCheck, ShieldAlert, ShieldQuestion, Loader2, Sprout,
     AlertTriangle, Download, Users, ArrowUpRight, ArrowUp, ArrowDown, X, ChevronLeft,
-    ChevronRight, ListFilter,
+    ChevronRight, ListFilter, CheckSquare, FileJson, Map, CheckCircle2,
 } from 'lucide-react';
 import { COUNTY_NAMES } from '../../data/liberiaCounties';
 import PageHeader from '../../components/ui/PageHeader';
@@ -17,6 +17,9 @@ import {
     formatFarmerId, formatFarmerLocationLine, hasSharedPhoneNumber, sortFarmers,
     SORT_OPTIONS, type IdentityFilter, type SortMode,
 } from './farmerListHelpers';
+import {
+    buildFarmersGeoJson, buildFarmersJson, downloadTextFile, type ExportBundle,
+} from './farmerExportHelpers';
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 
@@ -111,6 +114,7 @@ const SummaryCard: React.FC<{
 // "0 farmers" / an empty state before the real data arrives.
 const SkeletonRow: React.FC = () => (
     <tr>
+        <td className="pl-5 pr-1 py-3 align-middle"><div className="h-4 w-4 rounded bg-gray-200 animate-pulse" /></td>
         <td className="px-5 py-3"><div className="flex items-center gap-3"><div className="h-10 w-10 rounded-full bg-gray-200 animate-pulse flex-shrink-0" /><div className="space-y-1.5"><div className="h-3.5 w-28 bg-gray-200 rounded animate-pulse" /><div className="h-2.5 w-16 bg-gray-100 rounded animate-pulse" /></div></div></td>
         <td className="px-5 py-3"><div className="h-3.5 w-24 bg-gray-200 rounded animate-pulse" /></td>
         <td className="px-5 py-3"><div className="h-3.5 w-20 bg-gray-200 rounded animate-pulse" /></td>
@@ -124,11 +128,20 @@ const SkeletonRow: React.FC = () => (
 // breakpoint. Preserves every field the desktop table shows (name, Farmer
 // ID, contact, location, farm count, identity status, View Profile) —
 // nothing is dropped, only re-laid-out for a narrow screen.
-const FarmerCard: React.FC<{ farmer: Farmer; flagged: boolean }> = ({ farmer, flagged }) => {
+const FarmerCard: React.FC<{
+    farmer: Farmer; flagged: boolean; selected: boolean; onToggle: () => void;
+}> = ({ farmer, flagged, selected, onToggle }) => {
     const locationLine = formatFarmerLocationLine(farmer);
     return (
-        <div className="rounded-xl border border-gray-100 bg-white p-3.5 space-y-3 shadow-sm">
+        <div className={`rounded-xl border bg-white p-3.5 space-y-3 shadow-sm transition-colors ${selected ? 'border-green-400 ring-1 ring-green-200' : 'border-gray-100'}`}>
             <div className="flex items-center gap-3">
+                <input
+                    type="checkbox"
+                    aria-label={`Select ${farmer.firstName} ${farmer.lastName}`}
+                    checked={selected}
+                    onChange={onToggle}
+                    className="h-4 w-4 rounded border-gray-300 text-brand-green focus:ring-brand-green cursor-pointer flex-shrink-0"
+                />
                 <SafeImage
                     src={resolveFileUrl(farmer.profilePhoto)}
                     alt={`${farmer.firstName} ${farmer.lastName}`}
@@ -202,6 +215,15 @@ const FarmersList: React.FC = () => {
     const [error, setError] = useState<string | null>(null);
     const [exporting, setExporting] = useState(false);
     const [exportError, setExportError] = useState<string | null>(null);
+
+    // ── Multi-select for selective export ──────────────────────────────────
+    // Selection is held in component state (NOT in the URL) and spans the
+    // whole filtered set, not just the visible page: staff routinely want to
+    // "select all in Bong" and export, which would be impossible if the
+    // selection reset on every page change. Ids, not objects, so a refetch
+    // cannot leave stale copies behind.
+    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+    const [lastExport, setLastExport] = useState<string | null>(null);
 
     // Every piece of view state (search, filters, sort, page, page size)
     // round-trips through the URL. This is what makes search/filter state
@@ -323,6 +345,82 @@ const FarmersList: React.FC = () => {
     const pageRows = filteredFarmers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
     const rangeStart = filteredFarmers.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
     const rangeEnd = Math.min(currentPage * pageSize, filteredFarmers.length);
+
+    // ── Selection derivations ──────────────────────────────────────────────
+    // Only ids that are in the CURRENT filtered set count as selected. If a
+    // filter changes, ids that no longer match drop out of the count instead
+    // of silently exporting records the user can no longer see. The Set keeps
+    // them so that clearing the filter restores the previous selection.
+    const filteredSelectedIds = useMemo(
+        () => filteredFarmers.filter((f) => selectedIds.has(f.id)).map((f) => f.id),
+        [filteredFarmers, selectedIds],
+    );
+    const selectedCount = filteredSelectedIds.length;
+    const pageSelectedCount = pageRows.filter((f) => selectedIds.has(f.id)).length;
+    const allPageSelected = pageRows.length > 0 && pageSelectedCount === pageRows.length;
+    const somePageSelected = pageSelectedCount > 0 && !allPageSelected;
+
+    const toggleOne = (id: string) => {
+        setSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+        setLastExport(null);
+    };
+
+    /** Select/deselect every row on the current page only. */
+    const togglePage = () => {
+        setSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (allPageSelected) pageRows.forEach((f) => next.delete(f.id));
+            else pageRows.forEach((f) => next.add(f.id));
+            return next;
+        });
+        setLastExport(null);
+    };
+
+    /** Select every farmer in the current filtered view (all pages). */
+    const selectAllFiltered = () => {
+        setSelectedIds(new Set(filteredFarmers.map((f) => f.id)));
+        setLastExport(null);
+    };
+
+    const clearSelection = () => {
+        setSelectedIds(new Set());
+        setLastExport(null);
+    };
+
+    const handleSelectiveExport = (format: 'json' | 'geojson') => {
+        // Walk the filtered list (not the raw selection) so the exported
+        // records and the on-screen count describe the same population.
+        const chosen = filteredFarmers.filter((f) => selectedIds.has(f.id));
+        if (chosen.length === 0) return;
+
+        const bundle: ExportBundle = format === 'json'
+            ? buildFarmersJson(chosen)
+            : buildFarmersGeoJson(chosen);
+
+        // GeoJSON is per-farm: a farmer with no geometry-bearing farm would
+        // otherwise produce an empty file with no explanation.
+        if (format === 'geojson' && bundle.farmCount === 0) {
+            setExportError(
+                `None of the ${chosen.length} selected farmer(s) has a mapped farm boundary, `
+                + 'so there is nothing to place on a map. Use Export JSON to get their records.',
+            );
+            return;
+        }
+
+        setExportError(null);
+        downloadTextFile(bundle.filename, bundle.text, bundle.mime);
+        setLastExport(
+            format === 'geojson'
+                ? `Exported ${bundle.farmCount} farm boundaries from ${chosen.length} farmer(s) as GeoJSON.`
+                : `Exported ${chosen.length} farmer record(s) as JSON.`,
+        );
+    };
+
 
     // Registry-wide totals (NEVER affected by the active filter) — these
     // back the summary cards, which must always reflect the whole registry
@@ -490,11 +588,80 @@ const FarmersList: React.FC = () => {
                     clearly distinguishes the current filtered view from the
                     overall registry. */}
                 {!loading && !error && (
-                    <div className="px-3.5 py-2 border-b border-gray-100 bg-gray-50/50 flex items-center gap-1.5 text-xs text-gray-500">
+                    <div className="px-3.5 py-2 border-b border-gray-100 bg-gray-50/50 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500">
                         <ListFilter className="h-3.5 w-3.5 text-gray-500" />
                         Showing <span className="font-semibold text-gray-700">{filteredFarmers.length}</span>
                         {isFiltered && <> of <span className="font-semibold text-gray-700">{farmers.length}</span> total</>} farmers
                         {isFiltered && <span className="text-gray-400">(filtered)</span>}
+                        {selectedCount > 0 && (
+                            <span className="ml-1 text-brand-green font-medium">
+                                &middot; {selectedCount} selected
+                            </span>
+                        )}
+                    </div>
+                )}
+
+                {/* ── Selection action bar ─────────────────────────────────
+                    Appears only when something is selected, so it never takes
+                    space in the normal browsing flow. Export controls live
+                    here rather than in the page header because they act on a
+                    selection, not on the whole registry. */}
+                {!loading && !error && selectedCount > 0 && (
+                    <div className="px-3.5 py-2.5 border-b border-green-100 bg-green-50/70 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 flex-wrap">
+                        <div className="flex items-center gap-1.5 text-sm text-brand-text font-medium">
+                            <CheckSquare className="h-4 w-4 text-brand-green" />
+                            {selectedCount} farmer{selectedCount !== 1 ? 's' : ''} selected
+                        </div>
+
+                        {selectedCount < filteredFarmers.length && (
+                            <button
+                                type="button"
+                                onClick={selectAllFiltered}
+                                className="text-xs font-medium text-brand-green hover:underline"
+                            >
+                                Select all {filteredFarmers.length} in this view
+                            </button>
+                        )}
+
+                        <div className="flex items-center gap-2 sm:ml-auto flex-wrap">
+                            <button
+                                type="button"
+                                onClick={() => handleSelectiveExport('json')}
+                                className={buttonClasses('primary', 'sm')}
+                            >
+                                <FileJson className="h-3.5 w-3.5" /> Export JSON
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => handleSelectiveExport('geojson')}
+                                className={buttonClasses('secondary', 'sm')}
+                            >
+                                <Map className="h-3.5 w-3.5" /> Export GeoJSON
+                            </button>
+                            <button
+                                type="button"
+                                onClick={clearSelection}
+                                className="text-xs font-medium text-gray-500 hover:text-gray-800 underline px-1"
+                            >
+                                Clear selection
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Export confirmation / problem message. Sits directly under
+                    the action bar so the outcome is visible where the action
+                    was taken, rather than in the page header. */}
+                {lastExport && (
+                    <div className="px-3.5 py-2 border-b border-gray-100 bg-white flex items-start gap-1.5 text-xs text-green-800">
+                        <CheckCircle2 className="h-3.5 w-3.5 mt-px flex-shrink-0" />
+                        <span>{lastExport}</span>
+                    </div>
+                )}
+                {exportError && !loading && (
+                    <div className="px-3.5 py-2 border-b border-gray-100 bg-white flex items-start gap-1.5 text-xs text-amber-800">
+                        <AlertTriangle className="h-3.5 w-3.5 mt-px flex-shrink-0" />
+                        <span>{exportError}</span>
                     </div>
                 )}
 
@@ -522,6 +689,21 @@ const FarmersList: React.FC = () => {
                             <table className="min-w-full divide-y divide-gray-100">
                                 <thead className="bg-gray-50/90 backdrop-blur-sm sticky top-0 z-10">
                                     <tr>
+                                        {/* Select-all applies to the CURRENT PAGE. Selecting
+                                            every farmer in a filtered view is a separate,
+                                            explicit action in the selection bar, so a stray
+                                            click can never silently export thousands. */}
+                                        <th scope="col" className="pl-5 pr-1 py-2.5 w-10">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={allPageSelected ? 'Deselect all farmers on this page' : 'Select all farmers on this page'}
+                                                checked={allPageSelected}
+                                                ref={(el) => { if (el) el.indeterminate = somePageSelected; }}
+                                                onChange={togglePage}
+                                                disabled={pageRows.length === 0}
+                                                className="h-4 w-4 rounded border-gray-300 text-brand-green focus:ring-brand-green cursor-pointer disabled:cursor-not-allowed"
+                                            />
+                                        </th>
                                         <SortHeader label="Farmer" active={nameSortDir !== null} dir={nameSortDir} onClick={() => toggleSort('NAME')} />
                                         <th scope="col" className="px-5 py-2.5 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Contact</th>
                                         <th scope="col" className="px-5 py-2.5 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Location</th>
@@ -537,7 +719,7 @@ const FarmersList: React.FC = () => {
                                         </>
                                     ) : pageRows.length === 0 ? (
                                         <tr>
-                                            <td colSpan={6} className="px-5 py-14 text-center">
+                                            <td colSpan={7} className="px-5 py-14 text-center">
                                                 <div className="flex flex-col items-center gap-2 text-gray-500">
                                                     <Users className="h-8 w-8" />
                                                     <p className="text-sm text-gray-500">No farmers found matching your criteria.</p>
@@ -556,7 +738,16 @@ const FarmersList: React.FC = () => {
                                         const locationLine = formatFarmerLocationLine(farmer);
                                         const flagged = sharedPhoneFarmerIds.has(farmer.id);
                                         return (
-                                            <tr key={farmer.id} className="hover:bg-green-50/40 transition-colors align-top">
+                                            <tr key={farmer.id} className={`transition-colors align-top ${selectedIds.has(farmer.id) ? 'bg-green-50/60' : 'hover:bg-green-50/40'}`}>
+                                                <td className="pl-5 pr-1 py-3 align-middle">
+                                                    <input
+                                                        type="checkbox"
+                                                        aria-label={`Select ${farmer.firstName} ${farmer.lastName}`}
+                                                        checked={selectedIds.has(farmer.id)}
+                                                        onChange={() => toggleOne(farmer.id)}
+                                                        className="h-4 w-4 rounded border-gray-300 text-brand-green focus:ring-brand-green cursor-pointer"
+                                                    />
+                                                </td>
                                                 <td className="px-5 py-3 whitespace-nowrap">
                                                     <div className="flex items-center">
                                                         <SafeImage
@@ -646,7 +837,13 @@ const FarmersList: React.FC = () => {
                                     )}
                                 </div>
                             ) : pageRows.map((farmer) => (
-                                <FarmerCard key={farmer.id} farmer={farmer} flagged={sharedPhoneFarmerIds.has(farmer.id)} />
+                                <FarmerCard
+                                    key={farmer.id}
+                                    farmer={farmer}
+                                    flagged={sharedPhoneFarmerIds.has(farmer.id)}
+                                    selected={selectedIds.has(farmer.id)}
+                                    onToggle={() => toggleOne(farmer.id)}
+                                />
                             ))}
                         </div>
 
