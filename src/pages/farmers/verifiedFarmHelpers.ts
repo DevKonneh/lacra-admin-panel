@@ -223,6 +223,123 @@ export function distinctCrops(rows: VerifiedFarmRow[]): string[] {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
 }
 
+/**
+ * The subset of dashboard filters that THIS list can honour.
+ *
+ * Deliberately EXCLUDES `verificationStatus` (identityStatus): identity
+ * verification is a separate concern and must never narrow the qualifying
+ * list, or the card and the list would silently disagree for a reason that
+ * has nothing to do with farm requirements.
+ */
+export interface CarriedFilters {
+    dateFrom?: string;
+    dateTo?: string;
+    county?: string;
+    district?: string;
+    commodity?: string;
+    gender?: string;
+    complianceStatus?: string;
+}
+
+/**
+ * Mirror of the backend's `complianceStatusWhereSql` (ReportsController),
+ * evaluated per farm so a filter carried over from the dashboard narrows the
+ * list identically to how it narrowed the count.
+ *
+ * NOTE: `riskLevel` defaults to "Low" at the database level even for a farm
+ * that was never assessed, so `lastRiskAssessmentDate` is the only reliable
+ * evidence an assessment actually happened — same rule as the backend.
+ */
+function matchesComplianceStatus(farm: VerifiedFarmRow['farm'], status: string): boolean {
+    const assessed = farm.lastRiskAssessmentDate != null;
+    switch (status) {
+        case 'Assessment Pending':
+            return !assessed;
+        case 'Compliant':
+            return assessed && farm.riskLevel === 'Low' && farm.geometryStatus === 'Valid';
+        case 'High Risk':
+            return assessed && farm.riskLevel === 'High';
+        case 'Needs Review':
+            return assessed && (farm.riskLevel === 'Medium'
+                || (farm.riskLevel === 'Low' && farm.geometryStatus !== 'Valid'));
+        default:
+            return true;
+    }
+}
+
+/** Inclusive date-only comparison against an ISO timestamp. */
+function withinDateRange(iso: string | undefined, from?: string, to?: string): boolean {
+    if (!from && !to) return true;
+    if (!iso) return false;
+    const day = iso.slice(0, 10);
+    if (from && day < from.slice(0, 10)) return false;
+    if (to && day > to.slice(0, 10)) return false;
+    return true;
+}
+
+/**
+ * Evaluate one qualifying row against the filters carried over from the
+ * dashboard. Every check is a no-op when that filter is absent, so an
+ * unfiltered visit behaves exactly as before.
+ *
+ * Date range is applied to the FARM's createdAt, matching how the dashboard's
+ * qualifying-farmer count is computed (that count is farm-rooted, unlike
+ * totalFarmers which is farmer-rooted).
+ */
+export function matchesCarriedFilters(row: VerifiedFarmRow, f: CarriedFilters): boolean {
+    const farmer = row.farmer;
+    const farm = row.farm;
+
+    if (!withinDateRange(farm.createdAt, f.dateFrom, f.dateTo)) return false;
+
+    if (f.county && (farmer.region ?? '').toLowerCase() !== f.county.toLowerCase()) return false;
+    if (f.district && (farmer.district ?? '').toLowerCase() !== f.district.toLowerCase()) return false;
+    if (f.gender && (farmer.gender ?? '') !== f.gender) return false;
+
+    if (f.commodity) {
+        // Backend matches the commodity against cropType OR any active plot
+        // commodity. cropType is auto-derived from the primary commodity, so a
+        // substring match on it covers the common case without fetching plots.
+        const crop = (farm.cropType ?? '').toLowerCase();
+        if (!crop.includes(f.commodity.toLowerCase())) return false;
+    }
+
+    if (f.complianceStatus && !matchesComplianceStatus(farm, f.complianceStatus)) return false;
+
+    return true;
+}
+
+/** Read the carried filters out of a URLSearchParams. */
+export function readCarriedFilters(params: URLSearchParams): CarriedFilters {
+    const get = (k: string) => {
+        const v = params.get(k);
+        return v && v.trim() !== '' ? v.trim() : undefined;
+    };
+    return {
+        dateFrom: get('dateFrom'),
+        dateTo: get('dateTo'),
+        county: get('county'),
+        district: get('district'),
+        commodity: get('commodity'),
+        gender: get('gender'),
+        complianceStatus: get('complianceStatus'),
+    };
+}
+
+/** Human-readable chips describing which carried filters are active. */
+export function describeCarriedFilters(f: CarriedFilters): { key: string; label: string }[] {
+    const out: { key: string; label: string }[] = [];
+    if (f.dateFrom || f.dateTo) {
+        out.push({ key: 'date', label: `Registered ${f.dateFrom || '…'} → ${f.dateTo || '…'}` });
+    }
+    if (f.county) out.push({ key: 'county', label: `County: ${f.county}` });
+    if (f.district) out.push({ key: 'district', label: `District: ${f.district}` });
+    if (f.commodity) out.push({ key: 'commodity', label: `Commodity: ${f.commodity}` });
+    if (f.gender) out.push({ key: 'gender', label: `Gender: ${f.gender}` });
+    if (f.complianceStatus) out.push({ key: 'complianceStatus', label: `Compliance: ${f.complianceStatus}` });
+    return out;
+}
+
 export interface VerifiedSummary {
     farmCount: number;
     farmerCount: number;

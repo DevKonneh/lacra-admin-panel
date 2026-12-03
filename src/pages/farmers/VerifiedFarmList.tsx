@@ -16,6 +16,7 @@ import { COUNTY_NAMES } from '../../data/liberiaCounties';
 import { formatFarmerId, farmerFullName } from './farmerListHelpers';
 import {
     collectVerifiedFarms, summariseVerified, distinctCrops, buildVerifiedCsv,
+    matchesCarriedFilters, readCarriedFilters, describeCarriedFilters,
     MIN_VERIFIED_AREA_HA, REQUIREMENTS,
     type VerifiedFarmRow,
 } from './verifiedFarmHelpers';
@@ -118,6 +119,15 @@ const VerifiedFarmList: React.FC = () => {
         setSearchParams(next);
     };
 
+    // Filters the dashboard carried over when it linked here (date range,
+    // county, district, commodity, gender, compliance status). The dashboard
+    // count is computed server-side WITH those filters applied, so this page
+    // must apply them too or the card and the list would disagree.
+    // `verificationStatus` is deliberately NOT among them — identity
+    // verification is a separate concern (see readCarriedFilters).
+    const carriedFilters = useMemo(() => readCarriedFilters(searchParams), [searchParams]);
+    const carriedFilterChips = useMemo(() => describeCarriedFilters(carriedFilters), [carriedFilters]);
+
     const fetchFarmers = async () => {
         try {
             setLoading(true);
@@ -157,6 +167,12 @@ const VerifiedFarmList: React.FC = () => {
         const term = searchTerm.trim().toLowerCase();
         return allVerified.filter((row) => {
             const f = row.farmer;
+            // Filters carried over from the dashboard (date range, county,
+            // district, commodity, gender, compliance status) are applied
+            // FIRST, because they are what the dashboard count used. Ignoring
+            // them here is what would make a filtered card disagree with the
+            // list it opens.
+            if (!matchesCarriedFilters(row, carriedFilters)) return false;
             const matchesSearch = !term
                 || farmerFullName(f).toLowerCase().includes(term)
                 || (f.farmerId ?? '').toLowerCase().includes(term)
@@ -168,9 +184,13 @@ const VerifiedFarmList: React.FC = () => {
                 || (row.farm.cropType ?? '').trim().toLowerCase() === cropFilter.toLowerCase();
             return matchesSearch && matchesCounty && matchesCrop;
         });
-    }, [allVerified, searchTerm, countyFilter, cropFilter]);
+    }, [allVerified, searchTerm, countyFilter, cropFilter, carriedFilters]);
 
-    const isFiltered = Boolean(searchTerm || countyFilter !== 'All' || cropFilter !== 'All');
+    const isFiltered = Boolean(
+        searchTerm || countyFilter !== 'All' || cropFilter !== 'All' || carriedFilterChips.length > 0
+    );
+    // Clearing every filter drops the carried-over dashboard filters too, so
+    // "Clear filters" always restores the full qualifying population.
     const clearAllFilters = () => setSearchParams({});
 
     const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -178,6 +198,15 @@ const VerifiedFarmList: React.FC = () => {
     const pageRows = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
     const rangeStart = filtered.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
     const rangeEnd = Math.min(currentPage * pageSize, filtered.length);
+
+    // DISTINCT FARMER count for the current view. This is the number the
+    // dashboard card reports, so surfacing it here is what makes "the card
+    // matches the list it opens" verifiable at a glance. Rows are per-farm,
+    // so a farmer with several qualifying farms would otherwise inflate it.
+    const filteredFarmerCount = useMemo(
+        () => new Set(filtered.map((r) => r.farmer.id)).size,
+        [filtered]
+    );
 
     const handleExport = () => {
         const stamp = new Date().toISOString().slice(0, 10);
@@ -363,14 +392,43 @@ const VerifiedFarmList: React.FC = () => {
                     )}
                 </div>
 
-                {/* Result count strip */}
+                {/* Result count strip — leads with the DISTINCT FARMER count,
+                    because that is the figure the dashboard card shows. One
+                    farmer can hold several qualifying farms, so "N farms"
+                    alone would look like it disagreed with the card. */}
                 {!loading && !error && (
-                    <div className="px-4 pt-3 flex items-center gap-1.5 text-xs text-gray-500">
+                    <div className="px-4 pt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500">
                         <ListFilter className="h-3.5 w-3.5 text-gray-500" />
-                        Showing <span className="font-semibold text-gray-700">{filtered.length}</span>
-                        {isFiltered && <> of <span className="font-semibold text-gray-700">{allVerified.length}</span> total</>}
-                        verified farm{filtered.length !== 1 ? 's' : ''}
-                        {isFiltered && <span className="text-gray-400">(filtered)</span>}
+                        Showing <span className="font-semibold text-gray-700">{filteredFarmerCount}</span>
+                        {isFiltered && <> of <span className="font-semibold text-gray-700">{summary.farmerCount}</span></>}
+                        qualifying farmer{filteredFarmerCount !== 1 ? 's' : ''}
+                        <span className="text-gray-400">
+                            ({filtered.length} verified farm{filtered.length !== 1 ? 's' : ''})
+                        </span>
+                        {isFiltered && <span className="text-gray-400">— filtered</span>}
+                    </div>
+                )}
+
+                {/* Carried dashboard filters, stated explicitly so it's
+                    obvious why this list is narrower than the national set. */}
+                {carriedFilterChips.length > 0 && (
+                    <div className="px-4 pt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">From dashboard</span>
+                        {carriedFilterChips.map((chip) => (
+                            <span key={chip.key} className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                                {chip.label}
+                            </span>
+                        ))}
+                        <button
+                            type="button"
+                            onClick={clearAllFilters}
+                            className="text-[11px] font-medium text-brand-green hover:text-brand-green-hover underline"
+                        >
+                            Clear
+                        </button>
+                        <span className="text-[11px] text-amber-700">
+                            Identity verification filters are intentionally not applied here.
+                        </span>
                     </div>
                 )}
 

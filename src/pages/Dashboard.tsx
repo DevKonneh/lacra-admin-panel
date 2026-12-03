@@ -251,6 +251,24 @@ const Dashboard: React.FC = () => {
         navigate(`${path}${qs ? `?${qs}` : ''}`);
     };
 
+    /**
+     * Drill-down for the "Farmers with Qualifying Farm Records" card ONLY.
+     *
+     * Carries every active dashboard filter EXCEPT `verificationStatus`,
+     * because that one describes identity verification — a separate concern
+     * that must never narrow the qualifying list. Omitting it is what keeps
+     * the card and the list it opens in agreement (the backend applies the
+     * same exclusion when scoping the count).
+     */
+    const drillDownToVerifiedList = () => {
+        const params = new URLSearchParams();
+        Object.entries(filters).forEach(([k, v]) => {
+            if (v && k !== 'verificationStatus') params.set(k, v);
+        });
+        const qs = params.toString();
+        navigate(`/farmers/verified${qs ? `?${qs}` : ''}`);
+    };
+
     if (user?.role === UserRole.FARMER) {
         return (
             <div className="space-y-8">
@@ -540,7 +558,7 @@ const Dashboard: React.FC = () => {
                         value={stats.verifiedFarmers}
                         suffix={` (${stats.verifiedFarmerRate}%)`}
                         ratePercent={stats.verifiedFarmerRate}
-                        onClick={canViewVerifiedList ? () => navigate('/farmers/verified') : undefined}
+                        onClick={canViewVerifiedList ? drillDownToVerifiedList : undefined}
                         linkText={canViewVerifiedList ? 'View Verified List' : undefined}
                     />
                     <StatCard
