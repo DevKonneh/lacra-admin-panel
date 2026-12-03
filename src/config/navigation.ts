@@ -108,6 +108,17 @@ export const navigationMenu: NavigationItem[] = [
                 path: '/farmers/verification',
                 icon: ShieldQuestion,
                 roles: [UserRole.ADMIN, UserRole.INSPECTOR],
+            },
+            {
+                // Verified Farmer List — the counterpart to Identity
+                // Verification: farms whose RECORD meets the data/boundary
+                // requirements (valid polygon, known commodity, mapped area
+                // >= 0.05 ha, no overlap). Read-only, ADMIN + INSPECTOR,
+                // same access as the queue it sits beside.
+                label: 'Verified Farmer List',
+                path: '/farmers/verified',
+                icon: ShieldCheck,
+                roles: [UserRole.ADMIN, UserRole.INSPECTOR],
             }
         ]
     },

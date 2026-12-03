@@ -322,26 +322,35 @@ const VerificationQueue: React.FC = () => {
                 title="Identity Verification"
                 description="Review and act on identity verification requests. This does not approve farms or overall compliance."
                 actions={
-                    canManageVerification && selected.size > 0 ? (
-                        <>
-                            <span className="text-sm text-brand-muted self-center">
-                                {selected.size} selected
-                                {selectedOffPageCount > 0 && <span className="text-xs text-gray-400"> ({selectedOffPageCount} on other pages)</span>}
-                            </span>
-                            <button
-                                onClick={() => setBulkModal({ status: 'Verified' })}
-                                className={buttonClasses('primary')}
-                            >
-                                <ShieldCheck className="h-4 w-4" /> Verify Selected
-                            </button>
-                            <button
-                                onClick={() => setBulkModal({ status: 'Conflict' })}
-                                className={buttonClasses('danger')}
-                            >
-                                <ShieldAlert className="h-4 w-4" /> Flag Conflict
-                            </button>
-                        </>
-                    ) : undefined
+                    <>
+                        {/* Cross-link to the counterpart list — farms that have
+                            already met the data/boundary requirements. Kept as a
+                            separate page because it is a DIFFERENT verdict from
+                            identity verification (see VerifiedFarmList.tsx). */}
+                        <Link to="/farmers/verified" className={buttonClasses('outline', 'md')}>
+                            <CheckCircle className="h-4 w-4" /> Verified Farmer List
+                        </Link>
+                        {canManageVerification && selected.size > 0 && (
+                            <>
+                                <span className="text-sm text-brand-muted self-center">
+                                    {selected.size} selected
+                                    {selectedOffPageCount > 0 && <span className="text-xs text-gray-400"> ({selectedOffPageCount} on other pages)</span>}
+                                </span>
+                                <button
+                                    onClick={() => setBulkModal({ status: 'Verified' })}
+                                    className={buttonClasses('primary')}
+                                >
+                                    <ShieldCheck className="h-4 w-4" /> Verify Selected
+                                </button>
+                                <button
+                                    onClick={() => setBulkModal({ status: 'Conflict' })}
+                                    className={buttonClasses('danger')}
+                                >
+                                    <ShieldAlert className="h-4 w-4" /> Flag Conflict
+                                </button>
+                            </>
+                        )}
+                    </>
                 }
             />
 

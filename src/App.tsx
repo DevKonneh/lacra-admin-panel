@@ -29,6 +29,7 @@ const PublicFarmerProfile = lazy(() => import('./pages/PublicFarmerProfile'));
 const FarmersList = lazy(() => import('./pages/farmers/FarmersList'));
 const FarmerProfile = lazy(() => import('./pages/farmers/FarmerProfile'));
 const VerificationQueue = lazy(() => import('./pages/farmers/VerificationQueue'));
+const VerifiedFarmList = lazy(() => import('./pages/farmers/VerifiedFarmList'));
 const FarmsList = lazy(() => import('./pages/farms/FarmsList'));
 const CreateFarm = lazy(() => import('./pages/farms/CreateFarm'));
 const FarmDetails = lazy(() => import('./pages/farms/FarmDetails'));
@@ -167,6 +168,7 @@ function App() {
                 <Route path="farmers/:id" element={<FarmerProfile />} />
                 <Route element={<AdminOrInspectorRoute />}>
                   <Route path="farmers/verification" element={<VerificationQueue />} />
+                  <Route path="farmers/verified" element={<VerifiedFarmList />} />
                 </Route>
                 <Route path="farms" element={<FarmsList />} />
                 <Route path="farms/new" element={<CreateFarm />} />

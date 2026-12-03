@@ -132,6 +132,14 @@ export interface Farm {
     gpsAccuracyM?: number | null;
     coordinateCount?: number;
     overlapsExistingFarm?: boolean;
+    /**
+     * Manual boundary-review flag. Set by the backend when a boundary needs a
+     * human decision (see entities/Farm.ts boundaryReviewFlag/boundaryReviewReason).
+     * Used by the Verified Farmer List to exclude farms still awaiting that
+     * review — a farm under review is not yet a requirement-meeting record.
+     */
+    boundaryReviewFlag?: boolean;
+    boundaryReviewReason?: string | null;
 }
 
 export interface Farmer {
