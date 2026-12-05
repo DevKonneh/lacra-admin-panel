@@ -30,3 +30,7 @@ dist-ssr
 
 # Field reports contain staff/farmer PII (phone numbers) - never commit
 reports/
+
+# Python bytecode from scripts/
+__pycache__/
+*.pyc
