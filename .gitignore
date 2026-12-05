@@ -34,3 +34,6 @@ reports/
 # Python bytecode from scripts/
 __pycache__/
 *.pyc
+
+# Downloaded CI build artifacts - never commit
+.tmp-aab/
