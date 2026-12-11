@@ -66,17 +66,35 @@ function loadDraft(): { state: ApplicationState; savedAt: string | null } {
     }
 }
 
-function persistDraft(state: ApplicationState): string {
+export interface DraftSaveResult {
+    // False when the browser refused to store the draft (private browsing,
+    // storage quota, or localStorage disabled). The wizard surfaces this to
+    // the applicant instead of claiming success.
+    ok: boolean;
+    savedAt: string;
+    // Populated only when ok === false, so the UI can explain what happened.
+    message?: string;
+}
+
+export function persistDraft(state: ApplicationState): DraftSaveResult {
     const savedAt = new Date().toISOString();
     const payload = { state: stripUnusablePreviewUrls(state), savedAt };
     try {
         localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-        // localStorage may be unavailable (private browsing, quota) - fail
-        // silently here; the applicant still has the in-memory data for
-        // the current session and can retry Save Draft.
+        return { ok: true, savedAt };
+    } catch (err: any) {
+        // Most often a QuotaExceededError (large drafts) or a blocked
+        // storage partition. Previously this failed silently and the
+        // applicant was told "Draft saved" when nothing had been stored.
+        const quota = err?.name === 'QuotaExceededError' || err?.code === 22;
+        return {
+            ok: false,
+            savedAt,
+            message: quota
+                ? 'This browser is out of storage space, so the draft could not be saved. Remove a large document and try again.'
+                : 'This browser blocked local storage, so the draft could not be saved. Use a normal (not private) browser window to keep a draft.',
+        };
     }
-    return savedAt;
 }
 
 export function clearStoredDraft() {
@@ -132,9 +150,9 @@ interface RegistrationContextType {
     setApplicationNumber: (n: string) => void;
     setSubmittedAt: (d: string) => void;
 
-    goToStep: (step: number) => void;
+    goToStep: (step: number) => DraftSaveResult;
     markStepComplete: (step: number) => void;
-    saveDraft: () => void;
+    saveDraft: () => DraftSaveResult;
     resetApplication: () => void;
 }
 
@@ -185,10 +203,11 @@ export const RegistrationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setIsDirty(true);
     }, []);
 
-    const saveDraft = useCallback(() => {
-        const savedAt = persistDraft(stateRef.current);
-        setLastSavedAt(savedAt);
-        setIsDirty(false);
+    const saveDraft = useCallback((): DraftSaveResult => {
+        const result = persistDraft(stateRef.current);
+        setLastSavedAt(result.savedAt);
+        setIsDirty(!result.ok);
+        return result;
     }, []);
 
     const markStepComplete = useCallback((step: number) => {
@@ -197,12 +216,15 @@ export const RegistrationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     // Autosave draft every time the applicant moves to a different step,
     // per "Automatically save the application locally or as a draft
-    // whenever the applicant moves to another step."
-    const goToStep = useCallback((step: number) => {
+    // whenever the applicant moves to another step." Returns the same result
+    // object as saveDraft() so the wizard can surface a storage failure
+    // instead of silently losing the draft on navigation.
+    const goToStep = useCallback((step: number): DraftSaveResult => {
         setCurrentStep(step);
-        const savedAt = persistDraft(stateRef.current);
-        setLastSavedAt(savedAt);
-        setIsDirty(false);
+        const result = persistDraft(stateRef.current);
+        setLastSavedAt(result.savedAt);
+        setIsDirty(!result.ok);
+        return result;
     }, []);
 
     const resetApplication = useCallback(() => {

@@ -201,17 +201,6 @@ const Step3OwnersPersonnel: React.FC<Step3Props> = ({ errors }) => {
                         </FormField>
                         <div className="sm:col-span-2">
                             <DocumentUpload
-                                label="Passport-size Photograph"
-                                required
-                                accept=".jpg,.jpeg,.png"
-                                acceptDisplay="JPG, PNG"
-                                maxSizeMb={2}
-                                value={a.signatoryPhoto}
-                                onChange={(f) => update({ signatoryPhoto: f })}
-                            />
-                        </div>
-                        <div className="sm:col-span-2">
-                            <DocumentUpload
                                 label="Business Logo"
                                 accept=".jpg,.jpeg,.png"
                                 acceptDisplay="JPG, PNG"
@@ -302,17 +291,6 @@ const Step3OwnersPersonnel: React.FC<Step3Props> = ({ errors }) => {
                         <FormField label="Address" full>
                             <TextInput value={c.repAddress} onChange={(e) => update({ repAddress: e.target.value })} />
                         </FormField>
-                        <div className="sm:col-span-2">
-                            <DocumentUpload
-                                label="Passport-size Photograph"
-                                required
-                                accept=".jpg,.jpeg,.png"
-                                acceptDisplay="JPG, PNG"
-                                maxSizeMb={2}
-                                value={c.repPhoto}
-                                onChange={(f) => update({ repPhoto: f })}
-                            />
-                        </div>
                     </div>
                 </section>
 
@@ -404,17 +382,6 @@ const Step3OwnersPersonnel: React.FC<Step3Props> = ({ errors }) => {
                         <FormField label="Email Address" error={errors.signatoryEmail}>
                             <TextInput type="email" value={x.signatoryEmail} onChange={(e) => update({ signatoryEmail: e.target.value })} />
                         </FormField>
-                        <div className="sm:col-span-2">
-                            <DocumentUpload
-                                label="Passport-size Photograph"
-                                required
-                                accept=".jpg,.jpeg,.png"
-                                acceptDisplay="JPG, PNG"
-                                maxSizeMb={2}
-                                value={x.signatoryPhoto}
-                                onChange={(f) => update({ signatoryPhoto: f })}
-                            />
-                        </div>
                         <div className="sm:col-span-2">
                             <DocumentUpload
                                 label="Business Logo"

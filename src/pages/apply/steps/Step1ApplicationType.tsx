@@ -183,12 +183,11 @@ const Step1ApplicationType: React.FC<Step1Props> = ({ errors }) => {
     };
 
     return (
-        <div className="space-y-8">
+        <div className="space-y-7">
             <div>
-                <h2 className="text-base font-bold text-slate-800 tracking-tight mb-1">1. Select the commodity you deal in</h2>
-                <p className="text-sm text-slate-500 mb-4">You may select only one commodity per registration.</p>
+                <h2 className="mb-3 text-sm font-bold tracking-tight text-slate-800">Commodity</h2>
                 {errors.commodity && (
-                    <p className="text-xs text-red-600 mb-2" role="alert">{errors.commodity}</p>
+                    <p className="mb-2 text-xs text-red-600" role="alert">{errors.commodity}</p>
                 )}
                 <div className="flex flex-col gap-2" role="radiogroup" aria-label="Commodity">
                     {COMMODITY_META.map((c) => (
@@ -204,12 +203,11 @@ const Step1ApplicationType: React.FC<Step1Props> = ({ errors }) => {
             </div>
 
             <div>
-                <h2 className="text-base font-bold text-slate-800 tracking-tight mb-1">2. Select your application category</h2>
-                <p className="text-sm text-slate-500 mb-4">Only one category can be selected. Only the fields and documents required for your chosen category will be shown next.</p>
+                <h2 className="mb-3 text-sm font-bold tracking-tight text-slate-800">Permit or licence</h2>
                 {errors.category && (
-                    <p className="text-xs text-red-600 mb-2" role="alert">{errors.category}</p>
+                    <p className="mb-2 text-xs text-red-600" role="alert">{errors.category}</p>
                 )}
-                <div className="flex flex-col gap-2" role="radiogroup" aria-label="Application category">
+                <div className="flex flex-col gap-2" role="radiogroup" aria-label="Permit or licence category">
                     {CATEGORY_META.map((c) => (
                         <ListOptionRow
                             key={c.value}
@@ -223,9 +221,9 @@ const Step1ApplicationType: React.FC<Step1Props> = ({ errors }) => {
                 </div>
 
                 {selectedListValue === 'EXPORTER' && (
-                    <div className="mt-3 ml-4 pl-4 border-l-2 border-brand-green/30 max-w-sm">
+                    <div className="mt-3 max-w-sm border-l-2 border-brand-green/30 pl-4">
                         <FormField
-                            label="Are you a Local or Foreign exporter?"
+                            label="Local or foreign exporter?"
                             required
                             error={!exporterSubtypeValue ? errors.category : undefined}
                         >
@@ -242,7 +240,7 @@ const Step1ApplicationType: React.FC<Step1Props> = ({ errors }) => {
                 )}
             </div>
 
-            <div className={`grid grid-cols-1 gap-4 ${showApplicantKindChoice ? 'sm:grid-cols-2' : 'sm:grid-cols-1 max-w-sm'}`}>
+            <div className={`grid grid-cols-1 gap-4 ${showApplicantKindChoice ? 'sm:grid-cols-2' : 'max-w-sm sm:grid-cols-1'}`}>
                 {showApplicantKindChoice && (
                     <FormField label="Applying as" required error={errors.applicantKind}>
                         <div className="flex gap-2.5">

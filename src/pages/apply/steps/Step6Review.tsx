@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pencil, ShieldCheck } from 'lucide-react';
+import { Pencil, ShieldCheck, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
 import { useRegistration } from '../RegistrationContext';
 import { CATEGORY_LABELS, COMMODITY_LABELS } from '../types';
 import { DOCUMENT_REQUIREMENTS } from '../documentRequirements';
@@ -8,6 +8,8 @@ import { TextInput, Checkbox } from '../../../components/forms/inputs';
 import Alert from '../../../components/forms/Alert';
 import type { FieldErrors } from '../validators';
 import { isNonEmpty } from '../validators';
+import type { SectionStatus } from '../completion';
+import type { SectionKey } from '../stepFlow';
 
 export function validateStep6(state: ReturnType<typeof useRegistration>['state'], captchaExpected: number): FieldErrors {
     const errors: FieldErrors = {};
@@ -24,17 +26,56 @@ export function validateStep6(state: ReturnType<typeof useRegistration>['state']
     return errors;
 }
 
-const ReviewSection: React.FC<{ title: string; onEdit: () => void; children: React.ReactNode }> = ({ title, onEdit, children }) => (
-    <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-slate-800 tracking-tight">{title}</h3>
-            <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 text-xs font-medium text-brand-green hover:underline">
-                <Pencil size={12} /> Edit
-            </button>
+const ReviewSection: React.FC<{
+    title: string;
+    onEdit: () => void;
+    status?: SectionStatus;
+    children: React.ReactNode;
+}> = ({ title, onEdit, status, children }) => {
+    const incomplete = status ? !status.complete : false;
+    return (
+        <div className={`rounded-xl border bg-white p-5 ${incomplete ? 'border-amber-300' : 'border-slate-200'}`}>
+            <div className="mb-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-bold tracking-tight text-slate-800">{title}</h3>
+                        {status && (
+                            incomplete ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                                    <AlertCircle size={11} /> Incomplete
+                                </span>
+                            ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800">
+                                    <CheckCircle2 size={11} /> Complete
+                                </span>
+                            )
+                        )}
+                    </div>
+                    {incomplete && (
+                        <ul className="mt-1.5 space-y-0.5">
+                            {Object.values(status!.errors).slice(0, 3).map((msg, i) => (
+                                <li key={i} className="text-xs text-amber-800">{msg}</li>
+                            ))}
+                            {Object.values(status!.errors).length > 3 && (
+                                <li className="text-xs text-amber-700">
+                                    {Object.values(status!.errors).length - 3} more issue(s) in this section.
+                                </li>
+                            )}
+                        </ul>
+                    )}
+                </div>
+                <button
+                    type="button"
+                    onClick={onEdit}
+                    className="inline-flex flex-shrink-0 items-center gap-1 text-xs font-semibold text-brand-green hover:underline"
+                >
+                    <Pencil size={12} /> {incomplete ? 'Fix' : 'Edit'}
+                </button>
+            </div>
+            <dl className="grid grid-cols-1 gap-y-2 gap-x-6 text-sm sm:grid-cols-2">{children}</dl>
         </div>
-        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-y-2 gap-x-6 text-sm">{children}</dl>
-    </div>
-);
+    );
+};
 
 const Row: React.FC<{ label: string; value?: React.ReactNode }> = ({ label, value }) => (
     <div className="flex justify-between gap-3 border-b border-slate-100 pb-1.5 sm:border-none sm:pb-0">
@@ -48,6 +89,10 @@ interface Step6Props {
     onEditStep: (step: number) => void;
     captchaA: number;
     captchaB: number;
+    // Per-section completion, computed by the wizard with the same
+    // validators that gate Continue. Used to mark incomplete sections
+    // inline and to link the applicant straight at what is missing.
+    sectionStatuses: SectionStatus[];
 }
 
 // Step 6: Declaration and Review. Shows a full, organized read-only
@@ -56,7 +101,7 @@ interface Step6Props {
 // applicant identity/signature/date fields, and a simple arithmetic
 // CAPTCHA (no external service dependency, works fully offline in this
 // phase) as anti-spam verification before submission.
-const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captchaB }) => {
+const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captchaB, sectionStatuses }) => {
     const { state, setDeclaration } = useRegistration();
     const { step1 } = state;
     const category = step1.category;
@@ -64,6 +109,12 @@ const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captc
     const [showAllDocs] = useState(true);
 
     const requirements = category ? DOCUMENT_REQUIREMENTS[category] : [];
+
+    // Look up a section's completion state by its stable key, so each card
+    // annotates itself without the wizard having to pass six separate props.
+    const statusFor = (key: SectionKey): SectionStatus | undefined =>
+        sectionStatuses.find((s) => s.key === key);
+    const incomplete = sectionStatuses.filter((s) => !s.complete);
 
     // The person who "signs" the declaration is always the same person
     // already registered as the applicant/authorized representative for
@@ -123,32 +174,53 @@ const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captc
 
     return (
         <div className="space-y-6">
-            <Alert variant="info" title="Please review your application carefully">
-                Check every section below before submitting. Use "Edit" to make changes to a specific section.
-            </Alert>
+            {incomplete.length > 0 ? (
+                <Alert variant="warning" title={`${incomplete.length} section${incomplete.length === 1 ? '' : 's'} still incomplete`}>
+                    <p>
+                        You can submit once these are complete:
+                    </p>
+                    <ul className="mt-1.5 space-y-0.5">
+                        {incomplete.map((s) => (
+                            <li key={s.key}>
+                                <button
+                                    type="button"
+                                    onClick={() => onEditStep(s.stepIndex)}
+                                    className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 hover:no-underline"
+                                >
+                                    {s.title} <ArrowRight size={12} />
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </Alert>
+            ) : (
+                <Alert variant="success" title="Everything is complete">
+                    Every section is complete. Confirm the declaration below, answer the verification question and submit.
+                </Alert>
+            )}
 
-            <ReviewSection title="Application Type" onEdit={() => onEditStep(0)}>
+            <ReviewSection title="Application type" onEdit={() => onEditStep(0)} status={statusFor('type')}>
                 <Row label="Category" value={category ? CATEGORY_LABELS[category] : undefined} />
                 <Row label="Commodity" value={step1.commodity ? COMMODITY_LABELS[step1.commodity] : undefined} />
-                <Row label="Applicant Type" value={step1.applicantKind === 'INDIVIDUAL' ? 'Individual' : step1.applicantKind === 'ORGANIZATION' ? 'Organization' : undefined} />
-                <Row label="Application" value={step1.isRenewal ? `Renewal (Previous #: ${step1.previousNumber})` : 'New Application'} />
+                <Row label="Applying as" value={step1.applicantKind === 'INDIVIDUAL' ? 'Individual' : step1.applicantKind === 'ORGANIZATION' ? 'Organization' : undefined} />
+                <Row label="Application" value={step1.isRenewal ? `Renewal — previous number ${step1.previousNumber}` : 'New application'} />
             </ReviewSection>
 
             {categoryInfo && (
-                <ReviewSection title="Applicant / Business Information" onEdit={() => onEditStep(1)}>
-                    {'fullName' in categoryInfo && <Row label="Full Name" value={categoryInfo.fullName} />}
-                    {'legalName' in categoryInfo && <Row label="Legal Name" value={categoryInfo.legalName} />}
-                    {'businessName' in categoryInfo && <Row label="Business Name" value={categoryInfo.businessName} />}
+                <ReviewSection title="Applicant details" onEdit={() => onEditStep(1)} status={statusFor('details')}>
+                    {'fullName' in categoryInfo && <Row label="Full name" value={categoryInfo.fullName} />}
+                    {'legalName' in categoryInfo && <Row label="Legal name" value={categoryInfo.legalName} />}
+                    {'businessName' in categoryInfo && <Row label="Business name" value={categoryInfo.businessName} />}
                     {'phone' in categoryInfo && <Row label="Phone" value={categoryInfo.phone} />}
                     {'email' in categoryInfo && <Row label="Email" value={categoryInfo.email} />}
                     {'county' in categoryInfo && <Row label="County" value={categoryInfo.county} />}
-                    {'businessRegNumber' in categoryInfo && <Row label="Business Reg. Number" value={categoryInfo.businessRegNumber} />}
+                    {'businessRegNumber' in categoryInfo && <Row label="Business registration number" value={categoryInfo.businessRegNumber} />}
                     {'tin' in categoryInfo && <Row label="TIN" value={categoryInfo.tin} />}
                 </ReviewSection>
             )}
 
             {(category === 'AGENCY' || category === 'COOPERATIVE' || category === 'LOCAL_EXPORTER' || category === 'FOREIGN_EXPORTER') && (
-                <ReviewSection title="Operational Information" onEdit={() => onEditStep(1)}>
+                <ReviewSection title="Operational information" onEdit={() => onEditStep(1)}>
                     {(() => {
                         const opInfo =
                             category === 'AGENCY' ? state.agency :
@@ -157,13 +229,13 @@ const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captc
                         return (
                             <>
                                 <Row
-                                    label="Intended Commodities"
+                                    label="Intended commodities"
                                     value={opInfo.intendedCommodities.length > 0
                                         ? opInfo.intendedCommodities.map((c) => COMMODITY_LABELS[c]).join(', ')
                                         : undefined}
                                 />
-                                <Row label="Estimated Annual Purchase Volume" value={opInfo.estimatedAnnualPurchaseVolume ? `${opInfo.estimatedAnnualPurchaseVolume} tonnes` : undefined} />
-                                <Row label="Expected Areas of Operation" value={opInfo.expectedAreasOfOperation} />
+                                <Row label="Estimated annual purchase volume" value={opInfo.estimatedAnnualPurchaseVolume ? `${opInfo.estimatedAnnualPurchaseVolume} tonnes` : undefined} />
+                                <Row label="Expected areas of operation" value={opInfo.expectedAreasOfOperation} />
                             </>
                         );
                     })()}
@@ -171,60 +243,60 @@ const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captc
             )}
 
             {category !== 'LOCAL_BUYER' && category && (
-                <ReviewSection title="Owner and Responsible Persons" onEdit={() => onEditStep(2)}>
+                <ReviewSection title="Owners and responsible persons" onEdit={() => onEditStep(2)} status={statusFor('people')}>
                     {category === 'AGENCY' && (
                         <>
                             <Row label="Owner" value={state.agency.ownerFullName} />
-                            <Row label="Signatory" value={state.agency.signatoryName} />
+                            <Row label="Authorised signatory" value={state.agency.signatoryName} />
                             <Row label="Bank" value={state.agency.bankName} />
-                            <Row label="Balance / Equivalent in USD" value={state.agency.bankBalance ? `US$${state.agency.bankBalance}` : undefined} />
-                            <Row label="Linked Persons Registered" value={`${state.personnel.length} record(s)`} />
+                            <Row label="Balance or USD equivalent" value={state.agency.bankBalance ? `US$${state.agency.bankBalance}` : undefined} />
+                            <Row label="Linked persons registered" value={`${state.personnel.length} record(s)`} />
                         </>
                     )}
                     {category === 'COOPERATIVE' && (
                         <>
-                            <Row label="Authorized Representative" value={state.cooperative.repFullName} />
+                            <Row label="Authorised representative" value={state.cooperative.repFullName} />
                             <Row label="Bank" value={state.cooperative.bankName} />
-                            <Row label="Balance / Equivalent in USD" value={state.cooperative.bankBalance ? `US$${state.cooperative.bankBalance}` : undefined} />
-                            <Row label="Leadership Registered" value={`${state.leadership.length} record(s)`} />
-                            <Row label="Farmers/Members Registered" value={`${state.farmers.length} record(s)`} />
-                            <Row label="Linked Persons Registered" value={`${state.personnel.length} record(s)`} />
+                            <Row label="Balance or USD equivalent" value={state.cooperative.bankBalance ? `US$${state.cooperative.bankBalance}` : undefined} />
+                            <Row label="Leadership registered" value={`${state.leadership.length} record(s)`} />
+                            <Row label="Farmers or members registered" value={`${state.farmers.length} record(s)`} />
+                            <Row label="Linked persons registered" value={`${state.personnel.length} record(s)`} />
                         </>
                     )}
                     {(category === 'LOCAL_EXPORTER' || category === 'FOREIGN_EXPORTER') && (
                         <>
-                            <Row label="Owners Registered" value={`${state.owners.length} record(s)`} />
-                            <Row label="Total Ownership" value={`${state.owners.reduce((s, o) => s + (typeof o.ownershipPercent === 'number' ? o.ownershipPercent : 0), 0)}%`} />
-                            <Row label="Authorized Signatory" value={state.exporter.signatoryName} />
+                            <Row label="Owners registered" value={`${state.owners.length} record(s)`} />
+                            <Row label="Total ownership" value={`${state.owners.reduce((s, o) => s + (typeof o.ownershipPercent === 'number' ? o.ownershipPercent : 0), 0)}%`} />
+                            <Row label="Authorised signatory" value={state.exporter.signatoryName} />
                             <Row label="Bank" value={state.exporter.bankName} />
-                            <Row label="Balance / Equivalent in USD" value={state.exporter.bankBalance ? `US$${state.exporter.bankBalance}` : undefined} />
+                            <Row label="Balance or USD equivalent" value={state.exporter.bankBalance ? `US$${state.exporter.bankBalance}` : undefined} />
                         </>
                     )}
                 </ReviewSection>
             )}
 
-            {category !== 'LOCAL_BUYER' && (
-                <ReviewSection title="Operations and Warehouse" onEdit={() => onEditStep(3)}>
-                    <Row label="Warehouse Name" value={state.warehouse.name} />
-                    <Row label="Warehouse Type" value={state.warehouse.type} />
+            {category !== 'LOCAL_BUYER' && category && (
+                <ReviewSection title="Operations and warehouse" onEdit={() => onEditStep(3)} status={statusFor('operations')}>
+                    <Row label="Warehouse name" value={state.warehouse.name} />
+                    <Row label="Warehouse type" value={state.warehouse.type} />
                     <Row label="County" value={state.warehouse.county} />
                     <Row label="District" value={state.warehouse.district} />
                     <Row label="Capacity" value={state.warehouse.capacity ? `${state.warehouse.capacity} ${state.warehouse.capacityUnit}` : undefined} />
-                    <Row label="Ownership Status" value={state.warehouse.ownership} />
-                    <Row label="Office Distance From Warehouse" value={state.warehouse.distanceToOffice ? `${state.warehouse.distanceToOffice} metres` : undefined} />
+                    <Row label="Ownership status" value={state.warehouse.ownership} />
+                    <Row label="Office distance from warehouse" value={state.warehouse.distanceToOffice ? `${state.warehouse.distanceToOffice} metres` : undefined} />
                     {(category === 'LOCAL_EXPORTER' || category === 'FOREIGN_EXPORTER') && (
                         <>
-                            <Row label="GPS Coordinates" value={state.warehouse.gps} />
-                            <Row label="Export Volume" value={state.exporter.exportVolume ? `${state.exporter.exportVolume} ${state.exporter.exportUnit}` : undefined} />
+                            <Row label="GPS coordinates" value={state.warehouse.gps} />
+                            <Row label="Export volume" value={state.exporter.exportVolume ? `${state.exporter.exportVolume} ${state.exporter.exportUnit}` : undefined} />
                             <Row label="Destinations" value={state.exporter.destinationCountries} />
-                            <Row label="Suppliers Registered" value={`${state.suppliers.length} record(s)`} />
+                            <Row label="Suppliers registered" value={`${state.suppliers.length} record(s)`} />
                         </>
                     )}
                 </ReviewSection>
             )}
 
             {showAllDocs && category && (
-                <ReviewSection title="Supporting Documents" onEdit={() => onEditStep(4)}>
+                <ReviewSection title="Supporting documents" onEdit={() => onEditStep(4)} status={statusFor('documents')}>
                     {requirements.map((req) => (
                         <Row
                             key={req.key}
@@ -235,8 +307,21 @@ const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captc
                 </ReviewSection>
             )}
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <h3 className="text-sm font-bold text-slate-800 tracking-tight mb-4">Declaration</h3>
+            <div className={`rounded-xl border bg-white p-5 ${statusFor('review')?.complete ? 'border-slate-200' : 'border-amber-300'}`}>
+                <div className="mb-4 flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold tracking-tight text-slate-800">Declaration and submission</h3>
+                    {statusFor('review') && (
+                        statusFor('review')!.complete ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800">
+                                <CheckCircle2 size={11} /> Complete
+                            </span>
+                        ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                                <AlertCircle size={11} /> Incomplete
+                            </span>
+                        )
+                    )}
+                </div>
                 <div className="space-y-3 mb-5">
                     <DeclarationItem
                         checked={d.confirmTrue}

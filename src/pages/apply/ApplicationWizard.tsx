@@ -1,13 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Save, ChevronLeft, ChevronRight, ClipboardCheck, Send, Loader2 } from 'lucide-react';
+import {
+    Save, ChevronLeft, ChevronRight, ClipboardCheck, Send, Loader2, CheckCircle2, Info,
+} from 'lucide-react';
 import logo from '../../assets/lacra_logo.jpg';
 import { RegistrationProvider, useRegistration, clearStoredDraft } from './RegistrationContext';
 import ProgressStepper from '../../components/forms/ProgressStepper';
 import Alert from '../../components/forms/Alert';
 import ErrorBoundary from '../../components/ErrorBoundary';
 import ConfirmationPage from './ConfirmationPage';
+import DocumentChecklist from './DocumentChecklist';
 import type { FieldErrors } from './validators';
 import { createApplication } from '../../api/applications';
+import { SECTIONS, SECTION_INDEX, sectionsForCategory, sectionAt, type SectionKey } from './stepFlow';
+import { assessCompletion, incompleteSections } from './completion';
 
 import Step1ApplicationType, { validateStep1 } from './steps/Step1ApplicationType';
 import Step2BusinessInfo, { validateStep2 } from './steps/Step2BusinessInfo';
@@ -15,15 +20,6 @@ import Step3OwnersPersonnel, { validateStep3 } from './steps/Step3OwnersPersonne
 import Step4Warehouse, { validateStep4 } from './steps/Step4Warehouse';
 import Step5Documents, { validateStep5 } from './steps/Step5Documents';
 import Step6Review, { validateStep6 } from './steps/Step6Review';
-
-const STEP_META = [
-    { label: 'Application Type', shortLabel: 'Type' },
-    { label: 'Applicant / Business Information', shortLabel: 'Business Info' },
-    { label: 'Owner and Responsible Persons', shortLabel: 'Owners' },
-    { label: 'Operations and Warehouse', shortLabel: 'Warehouse' },
-    { label: 'Supporting Documents', shortLabel: 'Documents' },
-    { label: 'Declaration and Review', shortLabel: 'Review' },
-];
 
 // Generates a fresh pair of small integers for the arithmetic CAPTCHA
 // each time the review step is entered (kept in wizard-level state so it
@@ -33,33 +29,40 @@ function randomCaptchaPair(): [number, number] {
 }
 
 const WizardInner: React.FC = () => {
-    const { state, currentStep, completedSteps, goToStep, markStepComplete, saveDraft, lastSavedAt, setApplicationNumber, setSubmittedAt, resetApplication, resetCount } = useRegistration();
+    const {
+        state, currentStep, completedSteps, goToStep, markStepComplete, saveDraft,
+        lastSavedAt, setApplicationNumber, setSubmittedAt, resetApplication, resetCount,
+    } = useRegistration();
+
     const [errors, setErrors] = useState<FieldErrors>({});
-    const [showDraftSaved, setShowDraftSaved] = useState(false);
+    // Draft feedback is tri-state: a successful save shows a quiet success
+    // note, a failed save shows an error the applicant can act on. The
+    // previous implementation always claimed success.
+    const [draftNotice, setDraftNotice] = useState<{ ok: boolean; message: string } | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [submitted, setSubmitted] = useState(false);
     const [submitError, setSubmitError] = useState('');
     const [captchaPair, setCaptchaPair] = useState<[number, number]>(() => randomCaptchaPair());
 
+    // Captured once on mount: if the provider restored a stored draft, this
+    // is its timestamp. Used to tell the applicant their work was resumed
+    // rather than silently repopulating the form.
+    const [resumedAt] = useState<string | null>(lastSavedAt);
+
     const category = state.step1.category;
 
-    // Local Produce Buyer has no separate "Owner and Responsible Persons"
-    // step (the applicant IS the individual) and no warehouse/operational
-    // requirements at all, so steps 2 (index 2) and 4 (index 3) are both
-    // skipped entirely for that category while keeping the same 6-step
-    // numbering for every other category, per the spec's fixed step
-    // structure. skippedSteps is a Set so handleStartNew-style logic and
-    // nextStepIndex can both step over any number of consecutive skipped
-    // indices uniformly, regardless of which/how many are skipped for a
-    // given category.
-    const skipStep3 = category === 'LOCAL_BUYER';
-    const skipStep4 = category === 'LOCAL_BUYER';
-    const skippedSteps = useMemo(() => {
-        const s = new Set<number>();
-        if (skipStep3) s.add(2);
-        if (skipStep4) s.add(3);
-        return s;
-    }, [skipStep3, skipStep4]);
+    // The visible steps are derived from the category's named section flow,
+    // not from hard-coded index arithmetic. `currentStep` remains an index
+    // into the full six-section path so a resumed draft and the review
+    // page's Edit links keep pointing at the correct component even for the
+    // shorter Local Produce Buyer path.
+    const flow = sectionsForCategory(category);
+    const visibleSteps = useMemo(() => flow.map((k) => SECTION_INDEX[k]), [flow]);
+
+    const currentPosition = Math.max(0, visibleSteps.indexOf(currentStep));
+    const currentSectionKey: SectionKey = sectionAt(currentStep);
+
+    const captchaExpected = captchaPair[0] + captchaPair[1];
 
     const runValidation = (step: number): FieldErrors => {
         switch (step) {
@@ -68,51 +71,67 @@ const WizardInner: React.FC = () => {
             case 2: return category ? validateStep3(category, state) : {};
             case 3: return category ? validateStep4(category, state) : {};
             case 4: return category ? validateStep5(category, state) : {};
-            case 5: return validateStep6(state, captchaPair[0] + captchaPair[1]);
+            case 5: return validateStep6(state, captchaExpected);
             default: return {};
         }
     };
 
-    const nextStepIndex = (from: number, direction: 1 | -1): number => {
-        let next = from + direction;
-        while (skippedSteps.has(next) && next > 0 && next < STEP_META.length - 1) next += direction;
-        return Math.max(0, Math.min(STEP_META.length - 1, next));
-    };
+    // Every section's completion status, computed with the same validators
+    // that gate Continue. Drives both the review page's "incomplete"
+    // markers and the Submit button's enabled state.
+    const sectionStatuses = useMemo(
+        () => assessCompletion(state, captchaExpected),
+        [state, captchaExpected]
+    );
+    const outstanding = useMemo(() => incompleteSections(sectionStatuses), [sectionStatuses]);
+    const canSubmit = outstanding.length === 0;
 
     const handleContinue = () => {
         const stepErrors = runValidation(currentStep);
         setErrors(stepErrors);
         if (Object.keys(stepErrors).length > 0) return;
         markStepComplete(currentStep);
-        const next = nextStepIndex(currentStep, 1);
+        const nextPos = Math.min(visibleSteps.length - 1, currentPosition + 1);
+        const next = visibleSteps[nextPos];
         setErrors({});
-        goToStep(next);
+        const result = goToStep(next);
+        setDraftNotice(result.ok ? null : { ok: false, message: result.message || 'Draft could not be saved.' });
         if (next === 5) setCaptchaPair(randomCaptchaPair());
+        window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     const handleBack = () => {
         setErrors({});
-        goToStep(nextStepIndex(currentStep, -1));
+        const prevPos = Math.max(0, currentPosition - 1);
+        goToStep(visibleSteps[prevPos]);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     const handleSaveDraft = () => {
-        saveDraft();
-        setShowDraftSaved(true);
-        setTimeout(() => setShowDraftSaved(false), 3000);
+        const result = saveDraft();
+        setDraftNotice(
+            result.ok
+                ? { ok: true, message: 'Draft saved on this device. You can close this page and come back to it later.' }
+                : { ok: false, message: result.message || 'Draft could not be saved.' }
+        );
     };
 
     const handleReviewApplication = () => {
-        // Jump straight to the review step without requiring the
-        // current step's validation to pass, so applicants can preview
-        // their progress at any time - final Submit still enforces every
-        // step's validation.
+        // Jump straight to review without requiring the current step to
+        // pass, so applicants can preview progress at any time. Submission
+        // itself is still gated on every section.
         goToStep(5);
         setCaptchaPair(randomCaptchaPair());
+        window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     const handleSubmit = async () => {
         if (submitting) return; // prevent duplicate submissions
-        const allSteps = [0, 1, 2, 3, 4, 5].filter((s) => !skippedSteps.has(s));
+
+        // Re-run every section and surface anything still outstanding. The
+        // Submit button is disabled when sections are incomplete, but a
+        // keyboard or programmatic path could still reach here.
+        const allSteps = visibleSteps;
         let combinedErrors: FieldErrors = {};
         for (const step of allSteps) {
             combinedErrors = { ...combinedErrors, ...runValidation(step) };
@@ -137,9 +156,7 @@ const WizardInner: React.FC = () => {
             setSubmittedAt(application.submittedAt || new Date().toISOString());
             // The applicant's submitted data now lives in the backend
             // (Application row, AWAITING_COMMERCIAL_VERIFICATION) - the
-            // local draft is no longer needed and is cleared so a future
-            // visit to /apply starts a fresh application rather than
-            // resuming this already-submitted one.
+            // local draft is cleared so a future visit starts fresh.
             clearStoredDraft();
             setSubmitting(false);
             setSubmitted(true);
@@ -157,195 +174,237 @@ const WizardInner: React.FC = () => {
         resetApplication();
         setSubmitted(false);
         setErrors({});
+        setDraftNotice(null);
     };
 
-    // CRITICAL: every hook used by this component (both useMemo calls
-    // below) MUST be called unconditionally, in the same order, on every
-    // single render - including the render where `submitted` becomes
-    // true. They previously sat AFTER the `if (submitted) return ...`
-    // early return, which meant the successful-submission render called
-    // fewer hooks than every prior render. React detects that mismatch
-    // and throws "Rendered fewer hooks than expected", and since there is
-    // no error boundary anywhere in the app, React responds by unmounting
-    // the entire tree - i.e. exactly the blank/white screen applicants
-    // were hitting right at the moment their application was submitted
-    // (and clicking "Start a New Application" afterwards would have
-    // thrown the mirror-image "more hooks than during the previous
-    // render" error). Moving both useMemo calls above the early return
-    // fixes this permanently.
-    const visibleStepIndices = useMemo(
-        () => [0, 1, 2, 3, 4, 5].filter((i) => !skippedSteps.has(i)),
-        [skippedSteps]
+    // CRITICAL: every hook used by this component MUST be called
+    // unconditionally, in the same order, on every single render -
+    // including the render where `submitted` becomes true. An earlier
+    // version placed hooks after the `if (submitted) return ...` early
+    // return, which threw "Rendered fewer hooks than expected" at the
+    // exact moment of successful submission and blanked the page.
+    const visibleStepMeta = useMemo(
+        () => flow.map((k) => ({ label: SECTIONS[k].title, shortLabel: SECTIONS[k].shortTitle })),
+        [flow]
     );
     const visibleCompletedSteps = useMemo(
-        () => new Set(Array.from(completedSteps).map((i) => visibleStepIndices.indexOf(i)).filter((i) => i >= 0)),
-        [completedSteps, visibleStepIndices]
+        () => new Set(Array.from(completedSteps).map((i) => visibleSteps.indexOf(i)).filter((i) => i >= 0)),
+        [completedSteps, visibleSteps]
     );
 
     if (submitted) {
         return <ConfirmationPage state={state} onStartNew={handleStartNew} />;
     }
 
-    // `key={resetCount}` on every step component below is deliberate: several
-    // step components keep their own local UI state derived from the shared
-    // ApplicationState only once, on mount (e.g. Step1's selectedListValue,
-    // CooperativeLegalNameField's forceOther, the Personnel/Farmer/Owner
-    // managers' in-progress "editing" record and duplicate-ID error
-    // messages). Calling resetApplication() clears the shared context state,
-    // but since these components never unmount across that reset, their own
-    // local state silently survived - which is exactly why a previous
-    // applicant's selections, open edit forms or validation messages could
-    // still be visible after clicking "Start a New Application" even though
-    // the underlying data had been cleared. Changing the `key` forces React
-    // to fully unmount and freshly remount the step components whenever
-    // resetApplication() runs (resetCount increments), guaranteeing a truly
-    // clean slate.
+    // `key={resetCount}` forces a full remount of each step component when
+    // "Start a new application" runs, clearing their internal UI state.
     const stepComponents: Record<number, React.ReactNode> = {
         0: <Step1ApplicationType key={`step1-${resetCount}`} errors={errors} />,
         1: <Step2BusinessInfo key={`step2-${resetCount}`} errors={errors} />,
         2: <Step3OwnersPersonnel key={`step3-${resetCount}`} errors={errors} />,
         3: <Step4Warehouse key={`step4-${resetCount}`} errors={errors} />,
         4: <Step5Documents key={`step5-${resetCount}`} errors={errors} />,
-        5: <Step6Review key={`step6-${resetCount}`} errors={errors} onEditStep={goToStep} captchaA={captchaPair[0]} captchaB={captchaPair[1]} />,
+        5: (
+            <Step6Review
+                key={`step6-${resetCount}`}
+                errors={errors}
+                onEditStep={goToStep}
+                captchaA={captchaPair[0]}
+                captchaB={captchaPair[1]}
+                sectionStatuses={sectionStatuses}
+            />
+        ),
     };
 
-    const isLastStep = currentStep === STEP_META.length - 1;
-    const isFirstStep = currentStep === 0;
-
-    // Steps that don't apply to the selected category (see skippedSteps)
-    // are hidden from the progress stepper entirely, rather than shown as
-    // a clickable/skippable bubble, so e.g. a Local Produce Buyer never
-    // sees an "Operations and Warehouse" step in their progress at all.
-    const visibleStepMeta = visibleStepIndices.map((i) => STEP_META[i]);
-    const visibleCurrentStep = Math.max(0, visibleStepIndices.indexOf(currentStep));
-    const handleStepperClick = (displayIndex: number) => goToStep(visibleStepIndices[displayIndex]);
+    const isLastStep = currentPosition === visibleSteps.length - 1;
+    const isFirstStep = currentPosition === 0;
+    const currentSection = SECTIONS[currentSectionKey];
+    const handleStepperClick = (displayIndex: number) => goToStep(visibleSteps[displayIndex]);
 
     return (
-        <div className="min-h-screen bg-brand-bg">
-            <header className="bg-white border-b border-brand-border shadow-sm sticky top-0 z-20">
-                <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center gap-3.5">
-                    <img src={logo} alt="LACRA logo" className="h-11 w-11 rounded-xl object-cover flex-shrink-0 ring-1 ring-black/5" />
+        <div className="min-h-screen bg-white">
+            <header className="border-b border-brand-border bg-white">
+                <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-4 sm:px-6">
+                    <img src={logo} alt="LACRA" className="h-10 w-10 flex-shrink-0 rounded-lg object-cover" />
                     <div className="min-w-0">
-                        <p className="text-[11px] font-bold text-brand-green uppercase tracking-wider">Liberia Agricultural Commodity Regulatory Authority</p>
-                        <h1 className="text-lg sm:text-xl font-bold text-slate-800 tracking-tight truncate">Supply Chain Actor Online Registration</h1>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            Liberia Agricultural Commodity Regulatory Authority
+                        </p>
+                        <p className="truncate text-sm font-semibold text-slate-800">
+                            Apply for or renew a permit or licence
+                        </p>
                     </div>
                 </div>
             </header>
 
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-                <p className="text-sm text-slate-500 leading-relaxed max-w-3xl">
-                    Use this portal to apply for a Local Produce Buyer Permit, Agency Permit, Cooperative Permit, Local Export Licence or Foreign
-                    Export Licence. Fields marked with <span className="text-red-500 font-semibold">*</span> are required. Your progress is saved
-                    automatically as you move between steps.
-                </p>
-
-                <div className="bg-white rounded-xl border border-brand-border shadow-card p-4 sm:p-6">
+            <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+                <div className="mb-6">
                     <ProgressStepper
                         steps={visibleStepMeta}
-                        currentStep={visibleCurrentStep}
+                        currentStep={currentPosition}
                         completedSteps={visibleCompletedSteps}
                         onStepClick={handleStepperClick}
                     />
                 </div>
 
-                {showDraftSaved && (
-                    <Alert variant="success" title="Draft saved" onClose={() => setShowDraftSaved(false)}>
-                        Your application has been saved as a draft on this device.
-                    </Alert>
-                )}
-
-                {Object.keys(errors).length > 0 && (
-                    <Alert variant="error" title="Please fix the following before continuing">
-                        <ul className="list-disc list-inside space-y-0.5">
-                            {Object.values(errors).slice(0, 6).map((msg, i) => <li key={i}>{msg}</li>)}
-                        </ul>
-                    </Alert>
-                )}
-
-                {submitError && (
-                    <Alert variant="error" title="Submission failed" onClose={() => setSubmitError('')}>
-                        {submitError}
-                    </Alert>
-                )}
-
-                <div className="bg-white rounded-xl border border-brand-border shadow-card p-4 sm:p-6">
-                    <div className="mb-5 pb-4 border-b border-slate-100">
-                        <p className="text-[11px] font-bold text-brand-green uppercase tracking-wider">Step {visibleCurrentStep + 1} of {visibleStepIndices.length}</p>
-                        <h2 className="text-lg font-bold text-slate-800 tracking-tight mt-0.5">{STEP_META[currentStep].label}</h2>
-                    </div>
-                    {stepComponents[currentStep]}
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white rounded-xl border border-brand-border shadow-card p-3 sm:p-4">
-                    <div className="flex gap-2">
-                        <button
-                            type="button"
-                            onClick={handleBack}
-                            disabled={isFirstStep}
-                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 border-slate-200 text-slate-600 transition-all duration-150 hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                            <ChevronLeft size={16} /> Back
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleSaveDraft}
-                            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 border-slate-200 text-slate-600 transition-all duration-150 hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-100"
-                        >
-                            <Save size={16} /> Save Draft
-                        </button>
-                    </div>
-
-                    <div className="flex gap-2">
-                        {!isLastStep && (
-                            <button
-                                type="button"
-                                onClick={handleReviewApplication}
-                                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 border-brand-green text-brand-green transition-all duration-150 hover:bg-brand-green/5 focus:outline-none focus:ring-4 focus:ring-brand-green/15"
-                            >
-                                <ClipboardCheck size={16} /> Review Application
-                            </button>
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+                    <div className="min-w-0 space-y-5">
+                        {resumedAt && (
+                            <Alert variant="info" title="Draft resumed">
+                                <p>
+                                    We restored the application you saved on{' '}
+                                    {new Date(resumedAt).toLocaleString('en-US', {
+                                        day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit',
+                                    })}
+                                    . Everything you entered is still here, including documents that finished uploading.
+                                </p>
+                                <p className="mt-1.5 text-xs">
+                                    A document that was still uploading when you left would need to be added again.
+                                </p>
+                            </Alert>
                         )}
-                        {!isLastStep ? (
-                            <button
-                                type="button"
-                                onClick={handleContinue}
-                                className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg text-sm font-semibold bg-brand-green text-white shadow-sm transition-all duration-150 hover:bg-brand-green-hover hover:shadow focus:outline-none focus:ring-4 focus:ring-brand-green/20"
+
+                        {draftNotice && (
+                            <Alert
+                                variant={draftNotice.ok ? 'success' : 'error'}
+                                title={draftNotice.ok ? 'Draft saved' : 'Draft not saved'}
+                                onClose={() => setDraftNotice(null)}
                             >
-                                Continue <ChevronRight size={16} />
-                            </button>
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={handleSubmit}
-                                disabled={submitting}
-                                className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg text-sm font-semibold bg-brand-green text-white shadow-sm transition-all duration-150 hover:bg-brand-green-hover hover:shadow focus:outline-none focus:ring-4 focus:ring-brand-green/20 disabled:opacity-60"
-                            >
-                                {submitting ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-                                {submitting ? 'Submitting...' : 'Submit Application'}
-                            </button>
+                                {draftNotice.message}
+                            </Alert>
+                        )}
+
+                        {Object.keys(errors).length > 0 && (
+                            <Alert variant="error" title="Please fix the following before continuing">
+                                <ul className="list-inside list-disc space-y-0.5">
+                                    {Object.values(errors).slice(0, 6).map((msg, i) => <li key={i}>{msg}</li>)}
+                                </ul>
+                            </Alert>
+                        )}
+
+                        {submitError && (
+                            <Alert variant="error" title="Submission failed" onClose={() => setSubmitError('')}>
+                                {submitError}
+                            </Alert>
+                        )}
+
+                        {/* Mobile: the checklist sits above the form on the
+                            first two sections so it is easy to find before
+                            entering details, per the brief. */}
+                        {currentPosition <= 1 && (
+                            <section className="rounded-xl border border-brand-border bg-brand-bg p-4 lg:hidden">
+                                <DocumentChecklist />
+                            </section>
+                        )}
+
+                        <section className="rounded-xl border border-brand-border bg-white p-4 sm:p-6">
+                            <div className="mb-4">
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-green">
+                                    Step {currentPosition + 1} of {visibleSteps.length}
+                                </p>
+                                <h1 className="mt-0.5 text-lg font-bold tracking-tight text-slate-800">
+                                    {currentSection.title}
+                                </h1>
+                                <p className="mt-1 text-sm text-slate-500">{currentSection.purpose}</p>
+                            </div>
+                            {stepComponents[currentStep]}
+                        </section>
+
+                        <div className="rounded-xl border border-brand-border bg-white p-3 sm:p-4">
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                <div className="flex gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={handleBack}
+                                        disabled={isFirstStep}
+                                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-100 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none sm:py-2.5"
+                                    >
+                                        <ChevronLeft size={16} /> Back
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleSaveDraft}
+                                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-100 sm:flex-none sm:py-2.5"
+                                    >
+                                        <Save size={16} /> Save draft
+                                    </button>
+                                </div>
+
+                                <div className="flex gap-2">
+                                    {!isLastStep && (
+                                        <button
+                                            type="button"
+                                            onClick={handleReviewApplication}
+                                            className="hidden items-center justify-center gap-1.5 rounded-lg border border-brand-green px-4 py-2.5 text-sm font-semibold text-brand-green transition-colors hover:bg-brand-bg focus:outline-none focus:ring-4 focus:ring-brand-green/15 sm:inline-flex"
+                                        >
+                                            <ClipboardCheck size={16} /> Review
+                                        </button>
+                                    )}
+                                    {!isLastStep ? (
+                                        <button
+                                            type="button"
+                                            onClick={handleContinue}
+                                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-brand-green px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-brand-green-hover focus:outline-none focus:ring-4 focus:ring-brand-green/20 sm:w-auto sm:py-2.5"
+                                        >
+                                            Continue <ChevronRight size={16} />
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={handleSubmit}
+                                            disabled={submitting || !canSubmit}
+                                            title={!canSubmit ? 'Complete every section before submitting' : undefined}
+                                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-brand-green px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-brand-green-hover focus:outline-none focus:ring-4 focus:ring-brand-green/20 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:py-2.5"
+                                        >
+                                            {submitting ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+                                            {submitting ? 'Submitting…' : 'Submit application'}
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            {isLastStep && (
+                                <p className="mt-3 flex items-start gap-1.5 border-t border-slate-100 pt-3 text-xs text-slate-500">
+                                    {canSubmit ? (
+                                        <>
+                                            <CheckCircle2 size={13} className="mt-px flex-shrink-0 text-brand-green" />
+                                            Every section is complete. Submitting sends your application to LACRA for review.
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Info size={13} className="mt-px flex-shrink-0 text-slate-400" />
+                                            {outstanding.length} section{outstanding.length === 1 ? '' : 's'} still
+                                            needs attention before you can submit — see the list above.
+                                        </>
+                                    )}
+                                </p>
+                            )}
+                        </div>
+
+                        {lastSavedAt && (
+                            <p className="text-center text-xs text-slate-400">
+                                Last saved on this device: {new Date(lastSavedAt).toLocaleString()}
+                            </p>
                         )}
                     </div>
-                </div>
 
-                {lastSavedAt && (
-                    <p className="text-xs text-slate-400 text-center">
-                        Last saved: {new Date(lastSavedAt).toLocaleString()}
-                    </p>
-                )}
+                    {/* Desktop: checklist beside the form, always visible so
+                        applicants can see requirements before they start and
+                        track progress as they go. */}
+                    <aside className="hidden lg:block">
+                        <div className="sticky top-6 rounded-xl border border-brand-border bg-brand-bg p-5">
+                            <DocumentChecklist />
+                        </div>
+                    </aside>
+                </div>
             </div>
         </div>
     );
 };
 
 // Top-level export: wraps the wizard body in its own RegistrationProvider
-// so this module is fully self-contained and can be mounted at a public
-// route without depending on any authenticated app state. Also wrapped in
-// an ErrorBoundary - a render-time crash anywhere in the wizard (e.g. from
-// a stale/unexpectedly-shaped localStorage draft left over from an older
-// version of this form) previously took down the whole page to a blank
-// white screen with no way to recover. On error, the locally-stored draft
-// is cleared so a reload starts a clean application instead of hitting the
-// exact same crash again every time.
+// so this module is fully self-contained at a public route, and an
+// ErrorBoundary so a corrupt local draft cannot blank the page.
 const ApplicationWizard: React.FC = () => {
     const provider = useMemo(
         () => (

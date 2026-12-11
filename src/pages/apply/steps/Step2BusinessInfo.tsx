@@ -5,7 +5,6 @@ import { COMMODITY_LABELS, ENTITY_TYPE_LABELS } from '../types';
 import FormField from '../../../components/forms/FormField';
 import { TextInput, SelectInput, TextArea, Checkbox } from '../../../components/forms/inputs';
 import CountyDistrictFields from '../../../components/forms/CountyDistrictFields';
-import DocumentUpload from '../../../components/forms/DocumentUpload';
 import PhoneInput from '../../../components/forms/PhoneInput';
 import CooperativeLegalNameField from '../../../components/forms/CooperativeLegalNameField';
 import DateField from '../../../components/forms/DateField';
@@ -246,17 +245,6 @@ const Step2BusinessInfo: React.FC<Step2Props> = ({ errors }) => {
                         <FormField label="Complete Physical Address" full>
                             <TextArea rows={2} value={b.address} onChange={(e) => update({ address: e.target.value })} />
                         </FormField>
-                        <div className="sm:col-span-2">
-                            <DocumentUpload
-                                label="Passport-size Photograph"
-                                required
-                                accept=".jpg,.jpeg,.png"
-                                acceptDisplay="JPG, PNG"
-                                maxSizeMb={2}
-                                value={b.photo}
-                                onChange={(f) => update({ photo: f })}
-                            />
-                        </div>
                     </div>
                 </section>
 
