@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pencil, ShieldCheck, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
 import { useRegistration } from '../RegistrationContext';
 import { CATEGORY_LABELS, COMMODITY_LABELS } from '../types';
-import { DOCUMENT_REQUIREMENTS } from '../documentRequirements';
 import FormField from '../../../components/forms/FormField';
 import { TextInput, Checkbox } from '../../../components/forms/inputs';
 import Alert from '../../../components/forms/Alert';
@@ -10,6 +9,7 @@ import type { FieldErrors } from '../validators';
 import { isNonEmpty } from '../validators';
 import type { SectionStatus } from '../completion';
 import type { SectionKey } from '../stepFlow';
+import { buildDocumentPlan, isUploaded } from '../documentPlan';
 
 export function validateStep6(state: ReturnType<typeof useRegistration>['state'], captchaExpected: number): FieldErrors {
     const errors: FieldErrors = {};
@@ -102,13 +102,22 @@ interface Step6Props {
 // CAPTCHA (no external service dependency, works fully offline in this
 // phase) as anti-spam verification before submission.
 const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captchaB, sectionStatuses }) => {
-    const { state, setDeclaration } = useRegistration();
+    const { state, setDeclaration, setDocument, setBuyer, setAgency, setCooperative, setExporter } = useRegistration();
     const { step1 } = state;
     const category = step1.category;
     const d = state.declaration;
     const [showAllDocs] = useState(true);
 
-    const requirements = category ? DOCUMENT_REQUIREMENTS[category] : [];
+    // The same document plan the Supporting Documents step and the checklist
+    // render, so the Review page lists the passport photograph exactly once
+    // and agrees with them about what is required and what is complete.
+    const documentSlots = useMemo(
+        () => (category
+            ? buildDocumentPlan(category, state, { setDocument, setBuyer, setAgency, setCooperative, setExporter })
+            : []),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [category, state.documents, state.buyer.photo, state.agency.signatoryPhoto, state.cooperative.repPhoto, state.exporter.signatoryPhoto]
+    );
 
     // Look up a section's completion state by its stable key, so each card
     // annotates itself without the wizard having to pass six separate props.
@@ -297,11 +306,11 @@ const Step6Review: React.FC<Step6Props> = ({ errors, onEditStep, captchaA, captc
 
             {showAllDocs && category && (
                 <ReviewSection title="Supporting documents" onEdit={() => onEditStep(4)} status={statusFor('documents')}>
-                    {requirements.map((req) => (
+                    {documentSlots.map((slot) => (
                         <Row
-                            key={req.key}
-                            label={req.label}
-                            value={state.documents[req.key]?.status === 'done' ? state.documents[req.key]?.name : req.required ? 'Missing' : 'Not provided'}
+                            key={slot.key}
+                            label={slot.label}
+                            value={isUploaded(slot.file) ? slot.file?.name : slot.required ? 'Missing' : 'Not provided'}
                         />
                     ))}
                 </ReviewSection>
