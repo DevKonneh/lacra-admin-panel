@@ -13,6 +13,7 @@ import type { FieldErrors } from './validators';
 import { createApplication } from '../../api/applications';
 import { SECTIONS, SECTION_INDEX, sectionsForCategory, sectionAt, type SectionKey } from './stepFlow';
 import { assessCompletion, incompleteSections } from './completion';
+import { normaliseDocumentsForSubmit } from './documentPlan';
 
 import Step1ApplicationType, { validateStep1 } from './steps/Step1ApplicationType';
 import Step2BusinessInfo, { validateStep2 } from './steps/Step2BusinessInfo';
@@ -149,7 +150,14 @@ const WizardInner: React.FC = () => {
                 category: state.step1.category as any,
                 commodity: state.step1.commodity || undefined,
                 channel: 'ONLINE',
-                data: state,
+                // Keeps the backend's REQUIRED_DOCUMENT_KEYS check satisfied
+                // for drafts where the photograph lives only in the applicant
+                // form field. Copies a finished upload into its document key
+                // only when that key is empty - nothing is ever overwritten.
+                data: {
+                    ...state,
+                    documents: normaliseDocumentsForSubmit(state.step1.category, state),
+                },
             });
             const application = response.data.data;
             setApplicationNumber(application.applicationNumber);
